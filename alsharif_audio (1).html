@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>الشريف — أبو الجماجم</title>
+<style>
+  *{box-sizing:border-box} body{margin:0;background:#100e1b;color:#fff;font-family:Tahoma,Arial,sans-serif;display:grid;place-items:center;min-height:100vh}
+  .wrap{width:min(960px,96vw);text-align:center}
+  h1{margin:12px 0 6px;color:#ffd166;font-size:clamp(28px,5vw,42px);text-shadow:0 3px #6b3c16}
+  .sub{margin:0 0 12px;color:#d9d4e8}
+  .hud{display:flex;justify-content:space-between;gap:12px;margin:8px 0;font-weight:bold;font-size:18px}
+  canvas{width:100%;height:auto;display:block;border:3px solid #7256a8;border-radius:14px;background:#211b32;box-shadow:0 12px 35px #0009;touch-action:none}
+  .controls{color:#c9c2dc;font-size:14px;margin:10px}
+  button{background:#ffbf3f;color:#241707;border:0;border-radius:10px;padding:11px 24px;font-weight:bold;font-size:17px;cursor:pointer}
+  button:hover{background:#ffd36f}
+  select{background:#29223c;color:#fff;border:2px solid #8b70bd;border-radius:10px;padding:10px 14px;font-size:16px;margin:0 8px}
+  .ability{display:inline-block;margin:4px 8px;padding:6px 10px;border-radius:8px;background:#29223c;color:#ffe08a;font-weight:bold}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>💀 الشريف: أبو الجماجم</h1>
+  <p class="sub">تفادى الطلقات واثبت إنك أشطر كلب بالساحة!</p>
+  <div class="hud"><span id="score">النقاط: 0</span><span id="best">أفضل نتيجة: 0</span><span id="stageName">المرحلة: لم تختر</span></div>
+  <div style="margin:10px"><label for="stage">اختار مرحلتك قبل اللعب: </label><select id="stage"><option value="0">1 - ضعيف</option><option value="1">2 - بتمشي الحال</option><option value="2">3 - كويس</option><option value="3">4 - زلمة أبو الجماجم</option></select></div>
+  <div><span class="ability" id="shieldStatus">Q الدرع: جاهز</span><span class="ability" id="shrinkStatus">E التصغير: جاهز</span></div>
+  <canvas id="game" width="900" height="560" aria-label="لعبة تفادي الطلقات"></canvas>
+  <div style="margin:12px"><button id="start">ابدأ اللعب</button></div>
+  <div class="controls">تحرك باستخدام WASD 💀 — اضغط Q لتفعيل الدرع، و E لتصغير أبو الجماجم مؤقتاً. اختر المرحلة قبل ما تبدأ!</div>
+</div>
+<script>
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const scoreEl=document.getElementById('score'),bestEl=document.getElementById('best'),startBtn=document.getElementById('start');
+const stageSelect=document.getElementById('stage'),stageName=document.getElementById('stageName'),shieldStatus=document.getElementById('shieldStatus'),shrinkStatus=document.getElementById('shrinkStatus');
+const stages=[{name:'ضعيف',speed:1.35,interval:66},{name:'بتمشي الحال',speed:1.55,interval:58},{name:'كويس',speed:1.8,interval:52},{name:'زلمة أبو الجماجم',speed:2.05,interval:46}];
+let keys={w:false,a:false,s:false,d:false},player={x:450,y:280,r:25,speed:4.2},bullets=[],score=0,frame=0,running=false,gameOver=false,best=0,last=0,stage=stages[0],shieldUntil=0,shieldReady=0,shrinkUntil=0,shrinkReady=0;
+const W=900,H=560;
+let audioCtx=null;
+function audioReady(){try{if(!audioCtx)audioCtx=new (window.AudioContext||window.webkitAudioContext)();if(audioCtx.state==='suspended')audioCtx.resume()}catch(e){}}
+function tone(freq=180,duration=.09,type='square',volume=.035,slide=0){if(!audioCtx)return;const o=audioCtx.createOscillator(),g=audioCtx.createGain();o.type=type;o.frequency.setValueAtTime(freq,audioCtx.currentTime);if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(30,freq+slide),audioCtx.currentTime+duration);g.gain.setValueAtTime(volume,audioCtx.currentTime);g.gain.exponentialRampToValueAtTime(.001,audioCtx.currentTime+duration);o.connect(g);g.connect(audioCtx.destination);o.start();o.stop(audioCtx.currentTime+duration)}
+function speakDeath(){try{if(!('speechSynthesis'in window))return;speechSynthesis.cancel();const u=new SpeechSynthesisUtterance('قَتَلْتَنِي يا وَلَد!');u.lang='ar-SA';u.rate=.96;u.pitch=.42;u.volume=1;const voices=speechSynthesis.getVoices();const arabic=voices.filter(v=>v.lang&&v.lang.toLowerCase().startsWith('ar'));const v=arabic.find(v=>/male|man|mascul|مذكر|ذكر/i.test(v.name))||arabic[0];if(v)u.voice=v;speechSynthesis.speak(u)}catch(e){}}
+function reset(){audioReady();stage=stages[Number(stageSelect.value)]||stages[0];stageName.textContent='المرحلة: '+stage.name;player={x:W/2,y:H/2,r:25,speed:4.2};bullets=[];score=0;frame=0;shieldUntil=0;shieldReady=0;shrinkUntil=0;shrinkReady=0;running=true;gameOver=false;last=performance.now();startBtn.textContent='إعادة اللعب';requestAnimationFrame(loop)}
+function useShield(){if(running&&performance.now()>=shieldReady){shieldUntil=performance.now()+2600;shieldReady=performance.now()+8500}}
+function useShrink(){if(running&&performance.now()>=shrinkReady){shrinkUntil=performance.now()+3200;shrinkReady=performance.now()+10500}}
+function updateAbilityText(t){shieldStatus.textContent=t<shieldUntil?'Q الدرع: شغال':t<shieldReady?'Q الدرع: '+Math.ceil((shieldReady-t)/1000)+'ث':'Q الدرع: جاهز';shrinkStatus.textContent=t<shrinkUntil?'E التصغير: شغال':t<shrinkReady?'E التصغير: '+Math.ceil((shrinkReady-t)/1000)+'ث':'E التصغير: جاهز'}
+function drawDog(x,y,walking=false,phase=0){
+  ctx.save();ctx.translate(x,y);
+  const step=walking?Math.sin(phase)*7:0;
+  // shadow
+  ctx.fillStyle='#100c18';ctx.beginPath();ctx.ellipse(0,23,34,13,0,0,Math.PI*2);ctx.fill();
+  // wagging tail
+  ctx.save();ctx.translate(0,15);ctx.rotate(Math.sin(phase*1.7)*.22);
+  ctx.strokeStyle='#777985';ctx.lineWidth=10;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(0,0);ctx.quadraticCurveTo(3,18,13,18);ctx.stroke();ctx.restore();
+  // four animated legs
+  const leg=(lx,ly,off)=>{ctx.save();ctx.translate(lx,ly);ctx.rotate(off);ctx.fillStyle='#777985';ctx.strokeStyle='#25212d';ctx.lineWidth=3;ctx.beginPath();ctx.roundRect(-6,-2,12,24,6);ctx.fill();ctx.stroke();ctx.fillStyle='#e5d9ce';ctx.beginPath();ctx.ellipse(0,20,7,5,0,0,Math.PI*2);ctx.fill();ctx.stroke();ctx.restore()};
+  leg(-17,-1,step*.025);leg(17,-1,-step*.025);leg(-17,25,-step*.025);leg(17,25,step*.025);
+  // muscular pitbull body
+  ctx.fillStyle='#9295a1';ctx.strokeStyle='#25212d';ctx.lineWidth=4;ctx.beginPath();ctx.ellipse(0,17,25,31,0,0,Math.PI*2);ctx.fill();ctx.stroke();
+  // white chest patch
+  ctx.fillStyle='#e5d9ce';ctx.beginPath();ctx.ellipse(0,-1,14,13,0,0,Math.PI*2);ctx.fill();
+  // head and ears
+  ctx.fillStyle='#777985';ctx.beginPath();ctx.ellipse(-17,-22,10,15,-.5,0,Math.PI*2);ctx.ellipse(17,-22,10,15,.5,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#d58c91';ctx.beginPath();ctx.ellipse(-17,-22,5,9,-.5,0,Math.PI*2);ctx.ellipse(17,-22,5,9,.5,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#9295a1';ctx.beginPath();ctx.ellipse(0,-15,27,27,0,0,Math.PI*2);ctx.fill();ctx.stroke();
+  // muzzle
+  ctx.fillStyle='#e5d9ce';ctx.beginPath();ctx.ellipse(0,-4,18,13,0,0,Math.PI*2);ctx.fill();ctx.stroke();
+  ctx.fillStyle='#f2e9dd';ctx.beginPath();ctx.moveTo(-5,-40);ctx.lineTo(4,-40);ctx.lineTo(7,-20);ctx.lineTo(0,-12);ctx.lineTo(-7,-20);ctx.closePath();ctx.fill();
+  // eyes and brows
+  ctx.fillStyle='#fff';ctx.beginPath();ctx.ellipse(-11,-22,7,8,-.2,0,Math.PI*2);ctx.ellipse(11,-22,7,8,.2,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#17131b';ctx.beginPath();ctx.arc(-10,-21,3.5,0,Math.PI*2);ctx.arc(10,-21,3.5,0,Math.PI*2);ctx.fill();
+  ctx.strokeStyle='#211923';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(-19,-31);ctx.lineTo(-5,-28);ctx.moveTo(19,-31);ctx.lineTo(5,-28);ctx.stroke();
+  // nose and smile
+  ctx.fillStyle='#211923';ctx.beginPath();ctx.ellipse(0,-8,7,5,0,0,Math.PI*2);ctx.fill();
+  ctx.strokeStyle='#39262b';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(0,-3);ctx.lineTo(0,3);ctx.moveTo(-7,3);ctx.quadraticCurveTo(0,9,7,3);ctx.stroke();
+  // gold collar and tag
+  ctx.strokeStyle='#ffc83d';ctx.lineWidth=4;ctx.beginPath();ctx.ellipse(0,5,23,9,0,0,Math.PI*2);ctx.stroke();
+  ctx.fillStyle='#ffe17b';ctx.beginPath();ctx.arc(0,14,5,0,Math.PI*2);ctx.fill();
+  ctx.restore();
+}
+function spawn(){
+ let side=Math.floor(Math.random()*4),x,y;
+ if(side===0){x=Math.random()*W;y=-15}else if(side===1){x=W+15;y=Math.random()*H}else if(side===2){x=Math.random()*W;y=H+15}else{x=-15;y=Math.random()*H}
+ let dx=player.x-x,dy=player.y-y,d=Math.hypot(dx,dy)||1,s=stage.speed+Math.min(score/1400,.45);
+ bullets.push({x,y,vx:dx/d*s,vy:dy/d*s,r:8,angle:Math.atan2(dy,dx)});tone(260,.045,'triangle',.012,-90);
+}
+function draw(){
+ ctx.clearRect(0,0,W,H);
+ // checkerboard arena
+ for(let y=0;y<H;y+=56)for(let x=0;x<W;x+=56){ctx.fillStyle=((x/56+y/56)%2===0)?'#29223c':'#241e35';ctx.fillRect(x,y,56,56)}
+ // subtle border
+ ctx.strokeStyle='#594579';ctx.lineWidth=8;ctx.strokeRect(4,4,W-8,H-8);
+ // projectiles
+ for(const b of bullets){ctx.save();ctx.translate(b.x,b.y);ctx.rotate(b.angle);ctx.shadowColor='#ff6338';ctx.shadowBlur=18;const trail=ctx.createLinearGradient(-28,0,8,0);trail.addColorStop(0,'#ff573300');trail.addColorStop(.65,'#ff704455');trail.addColorStop(1,'#ffd28a');ctx.fillStyle=trail;ctx.beginPath();ctx.moveTo(-30,-3);ctx.lineTo(4,-5);ctx.lineTo(12,0);ctx.lineTo(4,5);ctx.lineTo(-30,3);ctx.closePath();ctx.fill();ctx.fillStyle='#d7e0e8';ctx.strokeStyle='#65717d';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(-7,-4);ctx.lineTo(7,-3);ctx.quadraticCurveTo(13,0,7,3);ctx.lineTo(-7,4);ctx.quadraticCurveTo(-12,0,-7,-4);ctx.fill();ctx.stroke();ctx.fillStyle='#fff0c2';ctx.beginPath();ctx.ellipse(8,0,3,2,0,0,Math.PI*2);ctx.fill();ctx.restore()}
+ if(performance.now()<shieldUntil){ctx.save();ctx.strokeStyle='#5ee7ff';ctx.lineWidth=5;ctx.shadowColor='#5ee7ff';ctx.shadowBlur=18;ctx.beginPath();ctx.arc(player.x,player.y,39,0,Math.PI*2);ctx.stroke();ctx.restore()}
+ ctx.save();if(performance.now()<shrinkUntil){ctx.translate(player.x,player.y);ctx.scale(.68,.68);ctx.translate(-player.x,-player.y)}
+ drawDog(player.x,player.y,!!(keys.d||keys.a||keys.w||keys.s),frame*.32);ctx.restore();
+ if(!running){
+  ctx.fillStyle='#080611bb';ctx.fillRect(0,0,W,H);ctx.textAlign='center';
+  ctx.fillStyle='#ffcc52';ctx.font='bold 48px Tahoma';ctx.fillText(gameOver?'انتهت اللعبة!':'جاهز يا أبو الجماجم؟',W/2,H/2-24);
+  ctx.fillStyle='#fff';ctx.font='bold 25px Tahoma';ctx.fillText(gameOver?'نتيجتك: '+Math.floor(score):'اختار المرحلة واضغط ابدأ اللعب',W/2,H/2+24);
+  ctx.font='20px Tahoma';ctx.fillText(gameOver?'اضغط مسافة أو زر إعادة اللعب':'W A S D للحركة  •  Q درع  •  E تصغير',W/2,H/2+68);
+ }
+}
+function loop(t){
+ if(!running){draw();return}
+ let dt=Math.min((t-last)/16.67,2);last=t;frame++;
+ let ax=(keys.d?1:0)-(keys.a?1:0);
+ let ay=(keys.s?1:0)-(keys.w?1:0);
+ let len=Math.hypot(ax,ay)||1;player.x+=ax/len*player.speed*dt;player.y+=ay/len*player.speed*dt;
+ player.x=Math.max(30,Math.min(W-30,player.x));player.y=Math.max(35,Math.min(H-35,player.y));
+ if(frame%Math.max(25,stage.interval-Math.floor(score/260)*2)===0)spawn();
+ for(const b of bullets){b.x+=b.vx*dt;b.y+=b.vy*dt}
+ bullets=bullets.filter(b=>b.x>-35&&b.x<W+35&&b.y>-35&&b.y<H+35);
+ for(const b of bullets){const small=t<shrinkUntil,protected=t<shieldUntil;if(!protected&&Math.hypot(b.x-player.x,b.y-player.y)<b.r+(small?10:18)){running=false;gameOver=true;tone(115,.42,'sawtooth',.09,-75);setTimeout(()=>tone(65,.28,'triangle',.08,-30),130);speakDeath();best=Math.max(best,Math.floor(score));bestEl.textContent='أفضل نتيجة: '+best;startBtn.textContent='العب مرة ثانية';break}}
+ score+=dt*.22;scoreEl.textContent='النقاط: '+Math.floor(score);updateAbilityText(t);draw();
+ if(running)requestAnimationFrame(loop);
+}
+function keyName(e){switch(e.code){case 'KeyW':return 'w';case 'KeyA':return 'a';case 'KeyS':return 's';case 'KeyD':return 'd';case 'KeyQ':return 'q';case 'KeyE':return 'e';case 'Space':return 'space';default:return '';}}
+window.addEventListener('keydown',e=>{const k=keyName(e);if(k){e.preventDefault();if(k==='q'){if(!e.repeat)useShield();return}if(k==='e'){if(!e.repeat)useShrink();return}if(k==='space'){if(!running)reset();return}keys[k]=true;}});
+window.addEventListener('keyup',e=>{const k=keyName(e);if(k in keys)keys[k]=false;});
+window.addEventListener('blur',()=>{keys={w:false,a:false,s:false,d:false};});
+startBtn.addEventListener('click',()=>{audioReady();reset()});
+stageSelect.addEventListener('change',()=>{stage=stages[Number(stageSelect.value)];stageName.textContent='المرحلة: '+stage.name});
+stageName.textContent='المرحلة: '+stages[0].name;updateAbilityText(0);draw();
+</script>
+</body>
+</html>
